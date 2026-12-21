@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
+> This is a fork of [Zed](https://github.com/zed-industries/zed) that lets you customize and rebuild the software in near real time. Try changes in **Zed Patchable Dev** before installing them in **Zed Patchable**. See the [setup guide](patchable/guide.md) and keep [CUSTOM_PATCHES.md](CUSTOM_PATCHES.md) up to date with every patch.
+
 # Zed
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
