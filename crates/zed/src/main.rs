@@ -272,7 +272,23 @@ fn main() {
         return;
     }
 
-    let restart_arguments = if let Some(directory) = args.user_data_dir.as_deref() {
+    let patchable_directory = option_env!("ZED_PATCHABLE_PROFILES").map(|root| {
+        let profile = match std::env::current_exe()
+            .ok()
+            .as_deref()
+            .and_then(|path| path.file_name())
+        {
+            Some(name) if name == "zed-dev" => "Dev",
+            Some(name) if name == "zed" => "Stable",
+            _ => std::process::exit(1),
+        };
+        format!("{root}/{profile}")
+    });
+    let directory = args
+        .user_data_dir
+        .as_deref()
+        .or(patchable_directory.as_deref());
+    let restart_arguments = if let Some(directory) = directory {
         let directory = paths::set_custom_data_dir(directory);
         vec![
             std::ffi::OsString::from("--user-data-dir"),
