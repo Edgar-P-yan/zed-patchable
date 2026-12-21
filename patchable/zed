@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import fcntl, json, os, plistlib, shutil, subprocess, sys, tempfile, uuid
+import struct, fcntl, json, os, plistlib, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
@@ -34,7 +34,7 @@ def smoke(bundle, exe):
     verify(bundle)
     with tempfile.TemporaryDirectory() as data:
         with subprocess.Popen([bundle / "Contents/MacOS" / exe, "--user-data-dir", data],
-                              cwd=data, env=dict(os.environ, ZED_STATELESS="1")) as process:
+                              cwd=data, stdout=subprocess.DEVNULL, env=dict(os.environ, ZED_STATELESS="1")) as process:
             try:
                 process.wait(timeout=8)
                 sys.exit("Editor exited during startup")
@@ -65,11 +65,15 @@ def package(tree, dev):
                    ZED_PATCHABLE_PROFILES=str(root / "profiles"), ZED_UPDATE_EXPLANATION="Use patchable/zed install")
         run("cargo", "build", "--locked", "-p", "zed", "--bin", "zed", cwd=src, env=env)
         binary = root / "target/debug/zed"
-        run("sips", "-s", "format", "icns", src / "crates/zed/resources/app-icon@2x.png",
-            "--out", contents / "Resources/App.icns")
+        icon = "app-icon-dev@2x.png" if dev else "app-icon@2x.png"
+        png = (src / "crates/zed/resources" / icon).read_bytes()
+        header = struct.pack(">4sI4sI", b"icns", len(png)+16, b"ic10", len(png)+8)
+        (contents / "Resources/App.icns").write_bytes(header + png)
     else:
         tested = app(state["dev"])
         verify(tested)
+        if plistlib.loads((tested / "Contents/Info.plist").read_bytes())["PatchableTree"] != tree:
+            sys.exit("Dev bundle tree mismatch")
         binary = tested / "Contents/MacOS/zed-dev"
         shutil.copyfile(tested / "Contents/Resources/App.icns", contents / "Resources/App.icns")
     shutil.copy2(binary, contents / "MacOS" / exe)
@@ -97,7 +101,7 @@ def main():
         run("git", "status", "-sb")
         print(json.dumps(state, indent=2))
     elif cmd == "setup":
-        for tool in ("git", "cargo", "cmake", "rsync", "codesign", "sips"):
+        for tool in ("git", "cargo", "cmake", "rsync", "codesign"):
             if not shutil.which(tool):
                 sys.exit("Missing " + tool)
         run("xcrun", "metal", "--version")
@@ -125,6 +129,7 @@ def main():
     elif cmd == "open" and args and state.get(args[0]):
         run("open", app(state[args[0]]))
     elif cmd in ("update", "sync", "continue", "abort", "accept", "review", "notice"):
+        sys.dont_write_bytecode = True
         from replay import replay
         replay(cmd, args, preview)
     else:
