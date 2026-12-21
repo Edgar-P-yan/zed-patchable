@@ -55,7 +55,7 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
         }
     };
 
-    if use_development_provider {
+    if use_development_provider && release_channel::PATCHABLE_DEV.is_none() {
         Arc::new(DevelopmentCredentialsProvider::new())
     } else {
         Arc::new(KeychainCredentialsProvider)
@@ -65,13 +65,25 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
 /// A credentials provider that stores credentials in the system keychain.
 struct KeychainCredentialsProvider;
 
+fn credential_key(url: &str) -> std::borrow::Cow<'_, str> {
+    if release_channel::PATCHABLE_DEV.is_some() {
+        format!("{}/{url}", ReleaseChannel::Dev.app_id()).into()
+    } else {
+        url.into()
+    }
+}
+
 impl CredentialsProvider for KeychainCredentialsProvider {
     fn read_credentials<'a>(
         &'a self,
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>> {
-        async move { cx.update(|cx| cx.read_credentials(url)).await }.boxed_local()
+        async move {
+            cx.update(|cx| cx.read_credentials(&credential_key(url)))
+                .await
+        }
+        .boxed_local()
     }
 
     fn write_credentials<'a>(
@@ -82,7 +94,7 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
         async move {
-            cx.update(move |cx| cx.write_credentials(url, username, password))
+            cx.update(move |cx| cx.write_credentials(&credential_key(url), username, password))
                 .await
         }
         .boxed_local()
@@ -97,8 +109,10 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<bool>> + 'a>> {
         async move {
-            cx.update(move |cx| cx.write_credentials_if_not_exists(url, username, password))
-                .await
+            cx.update(move |cx| {
+                cx.write_credentials_if_not_exists(&credential_key(url), username, password)
+            })
+            .await
         }
         .boxed_local()
     }
@@ -108,7 +122,11 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
-        async move { cx.update(move |cx| cx.delete_credentials(url)).await }.boxed_local()
+        async move {
+            cx.update(move |cx| cx.delete_credentials(&credential_key(url)))
+                .await
+        }
+        .boxed_local()
     }
 }
 

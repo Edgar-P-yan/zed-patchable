@@ -9,6 +9,17 @@ use semver::Version;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
 
+/// Packaged builds share one executable and select identity by its installed name.
+pub static PATCHABLE_DEV: LazyLock<Option<bool>> = LazyLock::new(|| {
+    option_env!("ZED_PATCHABLE_PROFILES").map(|_| {
+        std::env::current_exe()
+            .ok()
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .is_some_and(|name| name == "zed-dev")
+    })
+});
+
 /// stable | dev | nightly | preview
 pub static RELEASE_CHANNEL_NAME: LazyLock<String> = LazyLock::new(|| {
     if cfg!(debug_assertions) {
@@ -204,6 +215,13 @@ impl ReleaseChannel {
 
     /// Returns the display name for this [`ReleaseChannel`].
     pub fn display_name(&self) -> &'static str {
+        if let Some(dev) = *PATCHABLE_DEV {
+            return if dev {
+                "Zed Patchable Dev"
+            } else {
+                "Zed Patchable"
+            };
+        }
         match self {
             ReleaseChannel::Dev => "Zed Dev",
             ReleaseChannel::Nightly => "Zed Nightly",
@@ -224,6 +242,13 @@ impl ReleaseChannel {
 
     /// Returns the platform-specific application ID for this release channel.
     pub fn app_id(&self) -> &'static str {
+        if let Some(dev) = *PATCHABLE_DEV {
+            return if dev {
+                "local.patchable.zed.dev"
+            } else {
+                "local.patchable.zed.stable"
+            };
+        }
         if cfg!(target_os = "windows") {
             // Must match the AppUserModelID on the Windows installer's shortcuts.
             match self {

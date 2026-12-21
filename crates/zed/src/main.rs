@@ -273,14 +273,10 @@ fn main() {
     }
 
     let patchable_directory = option_env!("ZED_PATCHABLE_PROFILES").map(|root| {
-        let profile = match std::env::current_exe()
-            .ok()
-            .as_deref()
-            .and_then(|path| path.file_name())
-        {
-            Some(name) if name == "zed-dev" => "Dev",
-            Some(name) if name == "zed" => "Stable",
-            _ => std::process::exit(1),
+        let profile = if *release_channel::PATCHABLE_DEV == Some(true) {
+            "Dev"
+        } else {
+            "Stable"
         };
         format!("{root}/{profile}")
     });
