@@ -184,3 +184,7 @@ Rules emerge from validated patterns, not one-off observations. The workflow is:
 1. Agent notes a pattern during a session.
 2. Team validates the pattern in code review.
 3. A dedicated commit adds the rule with context on *why* it exists.
+
+## Local Zed Patchable builds
+
+For this fork read [the guide](patchable/guide.md) and [patch-zed](.agents/skills/patch-zed/SKILL.md) before customizing or updating Zed.
