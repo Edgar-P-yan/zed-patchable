@@ -62,7 +62,7 @@ def replay(cmd, args, preview):
         return
     if cmd == "notice":
         require(direct, "Only regenerate on upstream updates")
-        Path("README.md").write_bytes(Path("patchable/notice").read_bytes() +
+        Path("README.md").write_bytes(Path("patchable/notice").read_bytes()+b"\n" +
                                       subprocess.check_output(["git","show",new+":README.md"]))
         return
     try:
@@ -91,7 +91,7 @@ def replay(cmd, args, preview):
         if read("rev-parse",sha+"^{tree}")==read("rev-parse",sha+"^^{tree}"):
             print("Empty or upstreamed:",sha)
     if direct:
-        require(Path("README.md").read_bytes()==Path("patchable/notice").read_bytes()+
+        require(Path("README.md").read_bytes()==Path("patchable/notice").read_bytes()+b"\n"+
                 subprocess.check_output(["git","show",new+":README.md"]),
                 "Run patchable/zed notice, inspect and commit README.md, then patchable/zed review")
         if base.read_text().strip()!=new:
