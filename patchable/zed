@@ -8,7 +8,11 @@ os.chdir(repo)
 root = Path(os.getenv("ZED_PATCHABLE_HOME", Path.home() / "Library/Application Support/Zed Patchable")).resolve()
 root.mkdir(parents=True, exist_ok=True)
 lock = (root / "lock").open("a")
-fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if sys.argv[1:2] not in ([], ["status"], ["open"]):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another Patchable operation is running")
 selection = root / "selection.json"
 state = json.loads(selection.read_text()) if selection.exists() else {}
 cmd, *args = sys.argv[1:] or ["status"]
@@ -59,13 +63,17 @@ def package(tree, dev):
             os.mkdir(out)
             run("git", "checkout-index", "-a", "--prefix=" + out, env=env)
             src = root / "source"
-            run("rsync", "-a", "--delete", "--checksum", out, str(src) + "/")
-        env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"), CARGO_PROFILE_DEV_DEBUG="0",
+            marker = root / ".snapshot-cache"
+            if src.is_symlink() or (src.exists() and not marker.exists()):
+                sys.exit("Refusing to overwrite an unmanaged source directory")
+            marker.touch()
+            run("rsync", "-rlp", "--delete", "--checksum", out, str(src) + "/")
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root), CARGO_TARGET_DIR=str(root / "target"), CARGO_PROFILE_DEV_DEBUG="0",
                    CARGO_PROFILE_DEV_DEBUG_ASSERTIONS="false", ZED_RELEASE_CHANNEL="dev",
                    ZED_PATCHABLE_PROFILES=str(root / "profiles"), ZED_UPDATE_EXPLANATION="Use patchable/zed install")
         run("cargo", "build", "--locked", "-p", "zed", "--bin", "zed", cwd=src, env=env)
         binary = root / "target/debug/zed"
-        icon = "app-icon-dev@2x.png" if dev else "app-icon@2x.png"
+        icon = "app-icon-dev@2x.png"
         png = (src / "crates/zed/resources" / icon).read_bytes()
         header = struct.pack(">4sI4sI", b"icns", len(png)+16, b"ic10", len(png)+8)
         (contents / "Resources/App.icns").write_bytes(header + png)

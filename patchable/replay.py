@@ -35,7 +35,8 @@ def replay(cmd, args, preview):
         require(not read("rev-list", "--merges", old+"..HEAD"), "Inspect merges manually before replay")
         run("log", "--oneline", old+"..HEAD")
         remote = Path("patchable/upstream").read_text().strip() if direct else "origin"
-        run("fetch", "--no-tags", remote, args[0])
+        depth = ["--depth=1"] if direct and read("rev-parse","--is-shallow-repository") == "true" else []
+        run("fetch", "--no-tags", *depth, remote, args[0])
         new = read("rev-parse", "FETCH_HEAD^{commit}")
         if not direct:
             read("show", new+":patchable/base")
@@ -62,7 +63,7 @@ def replay(cmd, args, preview):
         return
     if cmd == "notice":
         require(direct, "Only regenerate on upstream updates")
-        Path("README.md").write_bytes(Path("patchable/notice").read_bytes()+b"\n" +
+        Path("README.md").write_bytes(Path("patchable/notice").read_bytes().rstrip(b"\n")+b"\n\n" +
                                       subprocess.check_output(["git","show",new+":README.md"]))
         return
     try:
@@ -91,7 +92,7 @@ def replay(cmd, args, preview):
         if read("rev-parse",sha+"^{tree}")==read("rev-parse",sha+"^^{tree}"):
             print("Empty or upstreamed:",sha)
     if direct:
-        require(Path("README.md").read_bytes()==Path("patchable/notice").read_bytes()+b"\n"+
+        require(Path("README.md").read_bytes()==Path("patchable/notice").read_bytes().rstrip(b"\n")+b"\n\n"+
                 subprocess.check_output(["git","show",new+":README.md"]),
                 "Run patchable/zed notice, inspect and commit README.md, then patchable/zed review")
         if base.read_text().strip()!=new:
