@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+import fcntl, json, os, plistlib, shutil, subprocess, sys, tempfile, uuid
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+repo = here.parent
+os.chdir(repo)
+root = Path(os.getenv("ZED_PATCHABLE_HOME", Path.home() / "Library/Application Support/Zed Patchable")).resolve()
+root.mkdir(parents=True, exist_ok=True)
+lock = (root / "lock").open("a")
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+selection = root / "selection.json"
+state = json.loads(selection.read_text()) if selection.exists() else {}
+cmd, *args = sys.argv[1:] or ["status"]
+
+def run(*a, **kw):
+    subprocess.run(a, check=True, **kw)
+
+def git(*a):
+    return subprocess.check_output(["git", *a], text=True).strip()
+
+def save():
+    tmp = selection.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(selection)
+
+def app(build):
+    return root / build["path"]
+
+def verify(bundle):
+    run("codesign", "--verify", "--strict", bundle)
+
+def smoke(bundle, exe):
+    verify(bundle)
+    with tempfile.TemporaryDirectory() as data:
+        with subprocess.Popen([bundle / "Contents/MacOS" / exe, "--user-data-dir", data],
+                              cwd=data, env=dict(os.environ, ZED_STATELESS="1")) as process:
+            try:
+                process.wait(timeout=8)
+                sys.exit("Editor exited during startup")
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait()
+            if not (Path(data) / "logs/Zed.log").exists():
+                sys.exit("Missing isolated startup log")
+
+def package(tree, dev):
+    name = "Zed Patchable" + (" Dev" if dev else "")
+    exe = "zed-dev" if dev else "zed"
+    bundle = root / "builds" / uuid.uuid4().hex / (name + ".app")
+    contents = bundle / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    (contents / "Resources").mkdir()
+    if dev:
+        with tempfile.TemporaryDirectory(dir=root) as staging:
+            env = dict(os.environ, GIT_INDEX_FILE=staging + "/index")
+            run("git", "read-tree", tree, env=env)
+            out = staging + "/snapshot/"
+            os.mkdir(out)
+            run("git", "checkout-index", "-a", "--prefix=" + out, env=env)
+            src = root / "source"
+            run("rsync", "-a", "--delete", "--checksum", out, str(src) + "/")
+        env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"), CARGO_PROFILE_DEV_DEBUG="0",
+                   CARGO_PROFILE_DEV_DEBUG_ASSERTIONS="false", ZED_RELEASE_CHANNEL="dev",
+                   ZED_PATCHABLE_PROFILES=str(root / "profiles"), ZED_UPDATE_EXPLANATION="Use patchable/zed install")
+        run("cargo", "build", "--locked", "-p", "zed", "--bin", "zed", cwd=src, env=env)
+        binary = root / "target/debug/zed"
+        run("sips", "-s", "format", "icns", src / "crates/zed/resources/app-icon@2x.png",
+            "--out", contents / "Resources/App.icns")
+    else:
+        tested = app(state["dev"])
+        verify(tested)
+        binary = tested / "Contents/MacOS/zed-dev"
+        shutil.copyfile(tested / "Contents/Resources/App.icns", contents / "Resources/App.icns")
+    shutil.copy2(binary, contents / "MacOS" / exe)
+    info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=exe,
+                CFBundleIdentifier="local.patchable.zed." + ("dev" if dev else "stable"),
+                CFBundlePackageType="APPL", CFBundleIconFile="App.icns", NSHighResolutionCapable=True,
+                CFBundleVersion="1", CFBundleShortVersionString="1.0", PatchableTree=tree)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    run("codesign", "--force", "--sign", "-", bundle)
+    smoke(bundle, exe)
+    return dict(tree=tree, path=str(bundle.relative_to(root)))
+
+def preview():
+    print("Excluded unstaged and untracked files:", flush=True)
+    run("git", "diff", "--name-only")
+    run("git", "ls-files", "--others", "--exclude-standard")
+    run("git", "diff", "--cached", "--check")
+    state["dev"] = package(git("write-tree"), True)
+    save()
+    print(app(state["dev"]))
+
+def main():
+    if cmd == "status":
+        print(repo, root, (here / "upstream").read_text().strip(), (here / "base").read_text().strip(), flush=True)
+        run("git", "status", "-sb")
+        print(json.dumps(state, indent=2))
+    elif cmd == "setup":
+        for tool in ("git", "cargo", "cmake", "rsync", "codesign", "sips"):
+            if not shutil.which(tool):
+                sys.exit("Missing " + tool)
+        run("xcrun", "metal", "--version")
+        if not git("branch", "--show-current"):
+            sys.exit("Switch to a named branch first")
+        if not git("branch", "--list", "personal"):
+            run("git", "switch", "-c", "personal")
+            run("git", "update-ref", "refs/patchable/shared", "HEAD")
+        elif git("branch", "--show-current") != "personal":
+            sys.exit("Existing personal branch: git switch personal")
+        preview()
+    elif cmd == "dev":
+        preview()
+    elif cmd == "install":
+        tree = git("rev-parse", "HEAD^{tree}")
+        if args != ["--approved"] or state.get("dev", {}).get("tree") != tree or git("write-tree") != tree:
+            sys.exit("Test Dev, commit that tree and obtain approval before install --approved")
+        stable = package(tree, False)
+        state.update(previous=state.get("stable"), stable=stable)
+        save()
+    elif cmd == "rollback" and state.get("previous"):
+        verify(app(state["previous"]))
+        state["previous"], state["stable"] = state["stable"], state["previous"]
+        save()
+    elif cmd == "open" and args and state.get(args[0]):
+        run("open", app(state[args[0]]))
+    elif cmd in ("update", "sync", "continue", "abort", "accept", "review", "notice"):
+        from replay import replay
+        replay(cmd, args, preview)
+    else:
+        sys.exit("Use status, setup, dev, open dev|stable, install --approved, rollback, update REF or sync REF")
+
+try:
+    main()
+except subprocess.CalledProcessError as error:
+    sys.exit(str(error))
