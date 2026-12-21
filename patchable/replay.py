@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, uuid
+import json, os, shlex, shutil, subprocess, sys, uuid
 from pathlib import Path
 
 def run(*a, **kw):
@@ -15,10 +15,11 @@ def clean():
     require(not read("status", "--porcelain"), "Commit or stash remaining changes first")
 
 def ancestor(a, b):
-    return subprocess.call(["git", "merge-base", "--is-ancestor", a, b]) == 0
+    return subprocess.call(["git", "merge-base", "--is-ancestor", a, b], stderr=subprocess.DEVNULL) == 0
 
 def replay(cmd, args, preview):
     metadata = Path(read("rev-parse", "--git-path", "patchable-update"))
+    helper = metadata.parent / "patchable-recovery"
     base = Path("patchable/base")
     shared = "refs/patchable/shared"
     if cmd in ("update", "sync"):
@@ -44,13 +45,19 @@ def replay(cmd, args, preview):
         ref = "refs/patchable/recovery/"+key
         candidate = "candidate-"+key
         run("update-ref", ref, tip)
+        # A conflict can occur before the commit adding this command is replayed.
+        helper.mkdir(exist_ok=True)
+        for name in ("zed", "replay.py"):
+            shutil.copy2(Path("patchable") / name, helper / name)
         metadata.write_text(json.dumps(dict(branch=branch, old=old, new=new, ref=ref,
                                             candidate=candidate, direct=direct)))
     require(metadata.exists(), "No pending update")
     data = json.loads(metadata.read_text())
     branch, old, new, ref, candidate, direct = (data[k] for k in ("branch","old","new","ref","candidate","direct"))
-    print("Recovery:", ref, "\nResolve and stage conflicts then run patchable/zed continue"
-          "\nRetry checks with patchable/zed review or cancel with patchable/zed abort", flush=True)
+    tool = shlex.quote(str(helper / "zed"))
+    print(f"Recovery: {ref}\nFor an upstream README conflict run {tool} notice"
+          f"\nResolve and stage conflicts then run {tool} continue"
+          f"\nRetry checks with {tool} review or cancel with {tool} abort", flush=True)
     rebasing = Path(read("rev-parse", "--git-path", "rebase-merge"))
     if rebasing.exists():
         require((rebasing/"head-name").read_text().strip()=="refs/heads/"+candidate, "Unrelated rebase")

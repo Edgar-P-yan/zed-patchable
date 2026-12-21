@@ -3,7 +3,7 @@ import struct, fcntl, json, os, plistlib, shutil, subprocess, sys, tempfile, uui
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-repo = here.parent
+repo = Path.cwd() if here.name == "patchable-recovery" else here.parent
 os.chdir(repo)
 root = Path(os.getenv("ZED_PATCHABLE_HOME", Path.home() / "Library/Application Support/Zed Patchable")).resolve()
 root.mkdir(parents=True, exist_ok=True)
