@@ -1,52 +1,86 @@
-# Zed Patchable on macOS
+# Zed Patchable for macOS
 
-Use a recent Git, Python 3.9+, rustup, CMake, rsync and full Xcode with the Metal compiler and accepted license. See [Zed's macOS prerequisites](../docs/src/development/macos.md). Allow several GB and time for the first Cargo build. This local distribution targets macOS. Upstream also supports Linux and Windows.
-
-Start in the delivered checkout or clone its distribution branch from a local copy. Substitute the absolute path to the fork.
-
-```sh
-git clone --depth 1 --branch patchable file:///absolute/path/to/zed-patchable my-zed
-cd my-zed
-patchable/zed setup
-patchable/zed open dev
+```text
+zed-industries/zed  →  zed-patchable (shared tooling)  →  zed-personal (private patches)
+                       update from upstream               sync from origin
+                                                          ↓
+                                              Zed Patchable and Zed Patchable Dev
 ```
 
-Setup creates or reuses personal and builds Dev. It installs Zed Patchable.app and Zed Patchable Dev.app in `~/Applications`. Each launcher follows the current selection. Until the first approved install, Stable displays installation instructions. With ZED_PATCHABLE_HOME set, launchers stay under that directory in Applications. The local distribution branch is patchable. A clone's origin is the distribution. The original source URL and pinned revision live in patchable/upstream and patchable/base.
+Install recent Git, Python 3.9+, rustup, CMake, rsync and full Xcode with Metal and the license accepted. See [Zed's prerequisites](../docs/src/development/macos.md). Allow tens of GB for Cargo. Use a configured Git identity and put ~/.local/bin on PATH.
 
-## Daily use
+## First machine
 
-Record each patch and its test in [the inventory](../CUSTOM_PATCHES.md). Stage the intended files, including new ones. Dev reports exclusions and builds the entire index in an isolated source directory. Use targeted Cargo tests for the changed crate.
+Set PUBLIC_URL to a distribution URL, including a file URL for a local distribution. An existing maintainer checkout can start at setup.
 
 ```sh
-patchable/zed status
+git clone --depth 1 "$PUBLIC_URL" zed-patchable
+cd zed-patchable
+patchable/zed setup
+cd ../zed-personal
+zed-patchable status
+zed-patchable open dev
+# After testing and approval
+zed-patchable install --approved
+zed-patchable open stable
+```
+
+Setup creates or reuses an independent sibling on my-zed from the committed public tip. It records patchable/personal-base privately, verifies Dev, and binds ~/.local/bin/zed-patchable and both Finder apps in ~/Applications to Personal. Each launcher's Contents/MacOS/Launcher accepts --source and --resolve. Stable requires an approved installation. Existing sessions keep their own snapshots.
+
+By default Personal fetches from the local distribution checkout. Keep its default branch selected and update that checkout before syncing. For direct hosted updates, verify the distribution URL and use `git remote set-url origin "$PUBLIC_URL"` in Personal, then run setup from Personal. Public pushes are disabled there. With no personal remote, keep commits local.
+
+## Second machine
+
+Only host Personal after verifying private visibility and the destination. Seed a separate empty private repository with complete ancestry from a full clone. Never push private commits to the public distribution. For an existing private remote set PRIVATE_URL to its URL.
+
+```sh
+git clone --depth 1 --origin personal --branch my-zed "$PRIVATE_URL" zed-personal
+cd zed-personal
+git remote add origin "$PUBLIC_URL"
+patchable/zed setup
+zed-patchable sync
+```
+
+Setup configures private tracking and push defaults. Sync checks personal first. Keep the private remote available for deepening shallow histories. To migrate older work, verify a known shared commit is an ancestor with git merge-base --is-ancestor and review its entire series before recording that SHA in patchable/personal-base in the private repository. Preserve the old tip. Never infer the boundary from a rewritten distribution.
+
+## Daily work in Personal
+
+Check for updates first. Keep changes and verification steps in CUSTOM_PATCHES.md. Stage only intended files, including new ones. Dev reports exclusions and builds the index in isolation.
+
+```sh
+zed-patchable sync
 git add -p
 git add CUSTOM_PATCHES.md
 git diff --cached
-patchable/zed dev
-patchable/zed open dev
+zed-patchable dev
+zed-patchable open dev
 # After testing and approval
 git commit -m 'Describe the customization'
-patchable/zed install --approved
-patchable/zed open stable
-patchable/zed rollback
+zed-patchable install --approved
+zed-patchable rollback
 ```
 
-Install verifies the signed Dev bundle and committed tree, copies the tested executable into a separately signed Stable bundle and runs a temporary-profile launch check before switching selection. Both use Cargo's incremental dev profile with debug assertions off, embedded assets, the dev channel and stock updates disabled. Expect lower performance than upstream's optimized release. Use the open commands after closing that channel yourself. Switching a selection leaves running sessions alone.
+Install verifies the Dev signature and committed tree, packages the tested binary separately, signs and smoke-tests it, then atomically switches selection. Close the relevant app yourself before relaunching. Back up closed profiles before migrations. Rollback switches binaries only.
 
-Under `~/Library/Application Support/Zed Patchable`, builds holds versioned apps, selection.json records current and previous choices, profiles/Dev and profiles/Stable hold data including config, logs and cache. source and target are disposable build caches. Set ZED_PATCHABLE_HOME to a dedicated absolute directory before setup and keep it consistent for isolated tests. Never copy a live profile. Back up closed profiles before migrations. Rollback switches binaries only and requires a previous installation.
+Under ~/Library/Application Support/Zed Patchable, builds contains immutable apps, selection.json records the source and selections, profiles/Stable and profiles/Dev contain user data, and source and target are build caches. Never copy a live profile. Set ZED_PATCHABLE_HOME to an isolated directory for tests, including bin and Applications.
 
-## Updates
+## Distribution maintenance and recovery
 
-Start clean on personal. Choose one line. Replace main with a release tag to pin a release.
+Patchable uses upstream for the original project and origin for a hosted distribution when available. Run from a clean distribution branch. Replace main with a release tag as needed.
 
 ```sh
+cd ../zed-patchable
 patchable/zed update main
-# For followers of a published fork instead
-patchable/zed sync patchable
+# After reviewing the comparison and disposable Personal test
+patchable/zed accept
+cd ../zed-personal
+zed-patchable sync
+# After verifying every private patch in Dev
+zed-patchable accept
 ```
 
-Direct updates replay the whole fork. Sync replays only personal commits since the shared tip recorded by setup or the last sync. Keep these histories separate. Shallow followers need origin available to fetch missing history.
+An unchanged base needs no acceptance. To select a verified sibling distribution commit explicitly use `zed-patchable sync "$(git -C ../zed-patchable rev-parse HEAD)"`. Keep publication and installation separate. Coordinate rewritten histories and retain previous shared tips for other machines. Never force-push automatically.
 
-Save the printed recovery ref. During conflicts run the printed commands from the repository root. They use a saved copy of the tooling in Git metadata in case the rebase has not yet restored patchable/zed. Resolve conflicts by preserving upstream improvements and reapplying local behavior. For an upstream README conflict use `patchable/zed notice` to prepend only the saved prefix to the new original. Inspect the result, stage resolved files and run `patchable/zed continue`. Cancel with `patchable/zed abort`. Candidate branches remain available.
+Save the printed recovery ref. From the repository root use the printed helper commands even if Git has temporarily removed the tooling. For an upstream README conflict use the helper's notice command to restore the prefix on the new original. Combine intended behavior with upstream improvements. Stage resolutions and run continue, or abort to return. Review range-diff for changed, dropped, empty or upstreamed patches. Audit shared compatibility changes or every personal inventory entry. Commit repairs, rerun review, then accept. Recover an old tip with `git switch -c recovered refs/patchable/recovery/REPLACE_ID`.
 
-Inspect range-diff for changed (!), dropped (<), added (>) or empty commits. Check every inventory entry in Dev. Restore missing behavior or document verified upstream replacements. Commit repairs and run `patchable/zed review` to repeat checks. Run `patchable/zed accept` to move personal to the tested candidate. Install separately after approval. After acceptance use `git for-each-ref refs/patchable/recovery` and `git switch -c recovered refs/patchable/recovery/REPLACE_ID` to inspect the old tip without rewriting personal.
+Shared compatibility changes in crates/zed and paths isolate profile data, state, logs and caches. release_channel and zed_credentials_provider separate display names, IDs and Keychain entries. Test these in both bundles. Packaging embeds assets and disables stock updates using the dev channel and incremental Cargo builds with debug assertions off. These builds are less optimized than upstream releases.
