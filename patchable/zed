@@ -175,13 +175,19 @@ def main():
         print("Storage:", root, flush=True)
         run("git", "status", "-sb")
         if private:
-            print("Personal:", repo, "Patchable base:", BASE.read_text().strip())
+            print("Personal:", repo, "Patchable base:", BASE.read_text().strip(), flush=True)
+            public = repo.with_name("zed-patchable")
+            if (public/".git").is_dir():
+                print("Local Patchable:", public, flush=True)
+                run("git", "-C", public, "status", "-sb")
         elif (repo.with_name("zed-personal")/BASE).is_file():
             run("git", "-C", repo.with_name("zed-personal"), "status", "-sb")
             print("Personal:", repo.with_name("zed-personal"), "Patchable base:",
                   (repo.with_name("zed-personal")/BASE).read_text().strip())
         print(json.dumps(state, indent=2))
     elif cmd in ("update", "sync", "continue", "abort", "accept", "review", "notice"):
+        if cmd == "sync" and state.get("source") != str(repo):
+            sys.exit("Run setup in Personal before sync")
         from replay import replay
         replay(cmd, args, preview)
     elif not private:

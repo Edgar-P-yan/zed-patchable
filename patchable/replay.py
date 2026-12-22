@@ -58,6 +58,9 @@ def replay(cmd, args, preview):
         elif args:
             local = Path.cwd().with_name("zed-patchable")
             require((local/".git").is_dir() and not (local/BASE).exists(), "Missing local distribution")
+            require(not read("-C",str(local),"status","--porcelain")
+                    and not read("-C",str(local),"branch","--show-current").startswith("candidate-"),
+                    "Use a clean accepted distribution")
             require(read("-C",str(local),"rev-parse","HEAD")==args[0], "Specify the full local distribution HEAD")
             run("fetch","--no-tags",local.as_uri(),args[0])
         else:
