@@ -11,7 +11,7 @@ patchable/zed setup
 patchable/zed open dev
 ```
 
-Setup creates or reuses personal and builds Dev. The local distribution branch is patchable. A clone's origin is the distribution. The original source URL and pinned revision live in patchable/upstream and patchable/base.
+Setup creates or reuses personal and builds Dev. It installs Zed Patchable.app and Zed Patchable Dev.app in `~/Applications`. Each launcher follows the current selection. Until the first approved install, Stable displays installation instructions. With ZED_PATCHABLE_HOME set, launchers stay under that directory in Applications. The local distribution branch is patchable. A clone's origin is the distribution. The original source URL and pinned revision live in patchable/upstream and patchable/base.
 
 ## Daily use
 
