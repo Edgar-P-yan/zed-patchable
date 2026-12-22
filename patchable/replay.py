@@ -1,5 +1,6 @@
-import json, os, shlex, shutil, subprocess, sys, uuid
+import tempfile, json, os, shlex, shutil, subprocess, sys, uuid
 from pathlib import Path
+from checkout import BASE, protect
 
 def run(*a, **kw):
     subprocess.run(["git", "-c", "rebase.updateRefs=false", *a], check=True, **kw)
@@ -21,39 +22,71 @@ def replay(cmd, args, preview):
     metadata = Path(read("rev-parse", "--git-path", "patchable-update"))
     helper = metadata.parent / "patchable-recovery"
     base = Path("patchable/base")
-    shared = "refs/patchable/shared"
+
     if cmd in ("update", "sync"):
         require(not metadata.exists(), "Pending candidate: patchable/zed review or patchable/zed abort")
         clean()
         branch = read("branch", "--show-current")
-        require(branch and len(args)==1 and not args[0].startswith("-"), "Use a named branch and one release or ref")
         direct = cmd == "update"
-        old = base.read_text().strip() if direct else read("rev-parse", "--verify", shared)
+        require(branch and not branch.startswith("candidate-"), "Select a regular named branch")
+        require(direct != BASE.exists(), "Use update in Patchable and sync in Personal")
+        require((direct and len(args)==1 and not args[0].startswith("-")) or
+                (not direct and len(args) in (0,1)), "Use update REF or sync [LOCAL_SHA]")
+        remotes = read("remote").splitlines()
+        if not direct:
+            protect()
+            if "personal" in remotes:
+                run("fetch","personal","refs/heads/"+branch)
+                other = read("rev-parse","FETCH_HEAD")
+                if not ancestor(other, "HEAD"):
+                    require(ancestor("HEAD",other), "Private branches diverged. Inspect before sync.")
+                    run("merge","--ff-only",other)
+            base = BASE
+        old = base.read_text().strip()
         tip = read("rev-parse", "HEAD")
         if read("rev-parse", "--is-shallow-repository") == "true" and not ancestor(old, tip):
-            run("fetch", "--unshallow", "origin")
+            owner = "origin" if direct else "personal"
+            require(owner in remotes, "Missing history from "+owner)
+            run("fetch", "--unshallow", owner)
         require(ancestor(old, tip), "Uncertain patch boundary")
         require(not read("rev-list", "--merges", old+"..HEAD"), "Inspect merges manually before replay")
         run("log", "--oneline", old+"..HEAD")
-        remote = Path("patchable/upstream").read_text().strip() if direct else "origin"
-        depth = ["--depth=1"] if direct and read("rev-parse","--is-shallow-repository") == "true" else []
-        run("fetch", "--no-tags", *depth, remote, args[0])
+        if direct:
+            remote = Path("patchable/upstream").read_text().strip()
+            depth = ["--depth=1"] if read("rev-parse","--is-shallow-repository") == "true" else []
+            run("fetch","--no-tags",*depth,remote,args[0])
+        elif args:
+            local = Path.cwd().with_name("zed-patchable")
+            require((local/".git").is_dir() and not (local/BASE).exists(), "Missing local distribution")
+            require(read("-C",str(local),"rev-parse","HEAD")==args[0], "Specify the full local distribution HEAD")
+            run("fetch","--no-tags",local.as_uri(),args[0])
+        else:
+            head = read("ls-remote","--symref","origin","HEAD").splitlines()[0].split()
+            require(head[0]=="ref:" and not head[1].startswith("refs/heads/candidate-"), "Check distribution HEAD")
+            run("fetch","--no-tags","origin",head[1])
         new = read("rev-parse", "FETCH_HEAD^{commit}")
         if not direct:
-            read("show", new+":patchable/base")
+            require(read("show", new+":patchable/upstream")==Path("patchable/upstream").read_text().strip()
+                    and not read("ls-tree",new,"--",str(BASE)), "Not the public Zed distribution")
+            read("show",new+":patchable/base")
+        if old == new:
+            print("Already current",old)
+            return
         key = uuid.uuid4().hex[:12]
         ref = "refs/patchable/recovery/"+key
         candidate = "candidate-"+key
         run("update-ref", ref, tip)
         # A conflict can occur before the commit adding this command is replayed.
         helper.mkdir(exist_ok=True)
-        for name in ("zed", "replay.py"):
+        for name in ("zed", "replay.py", "checkout.py"):
             shutil.copy2(Path("patchable") / name, helper / name)
         metadata.write_text(json.dumps(dict(branch=branch, old=old, new=new, ref=ref,
                                             candidate=candidate, direct=direct)))
     require(metadata.exists(), "No pending update")
     data = json.loads(metadata.read_text())
     branch, old, new, ref, candidate, direct = (data[k] for k in ("branch","old","new","ref","candidate","direct"))
+    if not direct:
+        base = BASE
     tool = shlex.quote(str(helper / "zed"))
     print(f"Recovery: {ref}\nFor an upstream README conflict run {tool} notice"
           f"\nResolve and stage conflicts then run {tool} continue"
@@ -75,8 +108,9 @@ def replay(cmd, args, preview):
         return
     try:
         if cmd in ("update", "sync"):
-            run("switch", "-c", candidate)
-            run("rebase", "--merge", "--reapply-cherry-picks", "--empty=keep", "--onto", new, old)
+            run("switch", "-c", candidate, new if old == tip else tip)
+            if old != tip:
+                run("rebase", "--merge", "--reapply-cherry-picks", "--empty=keep", "--onto", new, old)
         elif cmd == "continue":
             require(rebasing.exists(), "No rebase pending, use patchable/zed review")
             run("rebase", "--continue", env=dict(os.environ, GIT_EDITOR="true"))
@@ -89,8 +123,6 @@ def replay(cmd, args, preview):
         require(data.get("tested")==read("rev-parse","HEAD"), "Run patchable/zed review first")
         run("update-ref", "refs/heads/"+branch, "HEAD", read("rev-parse",ref))
         run("switch", branch)
-        if not direct:
-            run("update-ref", shared, new)
         metadata.unlink()
         return
     if old != read("rev-parse",ref):
@@ -102,14 +134,23 @@ def replay(cmd, args, preview):
         require(Path("README.md").read_bytes()==Path("patchable/notice").read_bytes().rstrip(b"\n")+b"\n\n"+
                 subprocess.check_output(["git","show",new+":README.md"]),
                 "Run patchable/zed notice, inspect and commit README.md, then patchable/zed review")
-        if base.read_text().strip()!=new:
-            base.write_text(new+"\n")
-            run("add",str(base))
-            run("commit","-m","Record Zed upstream "+new[:12])
+        require(not BASE.exists(), "Private base in public tree")
+    if not base.exists() or base.read_text().strip()!=new:
+        base.write_text(new+"\n")
+        run("add",str(base))
+        run("commit","-m","Record Zed "+("upstream " if direct else "distribution ")+new[:12])
     run("diff", "--check", new, "HEAD")
     run("diff", ref, "HEAD", "--", "CUSTOM_PATCHES.md")
     print(Path("CUSTOM_PATCHES.md").read_text(), flush=True)
-    preview()
+    if direct:
+        run("diff","--stat",new,"HEAD")
+        with tempfile.TemporaryDirectory() as sandbox:
+            root = Path(sandbox)
+            run("clone","--no-local","--single-branch",Path.cwd().as_uri(),str(root/"zed-patchable"))
+            subprocess.run([root/"zed-patchable/patchable/zed","setup"],check=True,
+                           env=dict(os.environ,ZED_PATCHABLE_HOME=str(root/"sandbox")))
+    else:
+        preview()
     data["tested"]=read("rev-parse","HEAD")
     metadata.write_text(json.dumps(data))
     print("Verify each active patch and investigate !, < and empty entries before patchable/zed accept")

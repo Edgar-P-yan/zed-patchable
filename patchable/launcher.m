@@ -8,6 +8,11 @@ int main(int argc, const char *argv[]) {
         NSString *file = [root stringByAppendingPathComponent:@"selection.json"];
         NSData *data = [NSData dataWithContentsOfFile:file];
         NSDictionary *selection = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if (argc == 2 && !strcmp(argv[1], "--source")) {
+            NSString *source = selection[@"source"];
+            if (source) puts(source.fileSystemRepresentation);
+            return source ? 0 : 1;
+        }
         NSString *relative = selection[channel][@"path"];
         NSString *path = relative ? [root stringByAppendingPathComponent:relative] : nil;
         BOOL available = path && [NSFileManager.defaultManager fileExistsAtPath:path];

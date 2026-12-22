@@ -5,6 +5,13 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 repo = Path.cwd() if here.name == "patchable-recovery" else here.parent
 os.chdir(repo)
+sys.dont_write_bytecode = True
+from checkout import BASE, bootstrap, protect
+cmd, *args = sys.argv[1:] or ["status"]
+private = BASE.is_file()
+if cmd == "setup" and not private:
+    bootstrap(repo, repo.with_name("zed-personal"))
+
 root = Path(os.getenv("ZED_PATCHABLE_HOME", Path.home() / "Library/Application Support/Zed Patchable")).resolve()
 root.mkdir(parents=True, exist_ok=True)
 lock = (root / "lock").open("a")
@@ -15,8 +22,6 @@ if sys.argv[1:2] not in ([], ["status"], ["open"]):
         sys.exit("Another Patchable operation is running")
 selection = root / "selection.json"
 state = json.loads(selection.read_text()) if selection.exists() else {}
-cmd, *args = sys.argv[1:] or ["status"]
-
 def run(*a, **kw):
     subprocess.run(a, check=True, **kw)
 
@@ -68,7 +73,8 @@ def launchers():
                 if info.get("CFBundleIdentifier") != identifier or info.get("PatchableRoot") != str(root):
                     sys.exit(f"Refusing to overwrite {target}")
                 verify(target)
-                continue
+                if info.get("CFBundleVersion") == "2":
+                    continue
             bundle = Path(tmp) / target.name
             contents = bundle / "Contents"
             (contents / "MacOS").mkdir(parents=True)
@@ -76,13 +82,30 @@ def launchers():
             shutil.copy2(binary, contents / "MacOS/Launcher")
             write_icon(contents, dev, state["dev"]["tree"])
             info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable="Launcher",
-                        CFBundleIdentifier=identifier, CFBundleVersion="1", CFBundlePackageType="APPL",
+                        CFBundleIdentifier=identifier, CFBundleVersion="2", CFBundlePackageType="APPL",
                         CFBundleIconFile="App.icns", LSUIElement=True,
                         PatchableRoot=str(root), PatchableChannel=channel)
             (contents / "Info.plist").write_bytes(plistlib.dumps(info))
             run("codesign", "--force", "--sign", "-", bundle)
             verify(bundle)
-            bundle.rename(target)
+            if target.exists():
+                # macOS swaps nonempty bundles atomically.
+                import ctypes
+                libc = ctypes.CDLL(None, use_errno=True)
+                if libc.renamex_np(os.fsencode(bundle), os.fsencode(target), 2):
+                    raise OSError(ctypes.get_errno(), "Cannot exchange launcher bundles")
+            else:
+                bundle.rename(target)
+
+def bind():
+    directory = root / "bin" if "ZED_PATCHABLE_HOME" in os.environ else Path.home()/".local/bin"
+    directory.mkdir(parents=True, exist_ok=True)
+    command = directory / "zed-patchable"
+    if command.is_symlink() and command.resolve() == here/"zed":
+        return
+    if command.exists() or command.is_symlink():
+        sys.exit(f"Check existing command {command} before rebinding")
+    command.symlink_to(here/"zed")
 
 def write_icon(contents, dev, tree):
     icon = "app-icon-dev@2x.png" if dev else "app-icon@2x.png"
@@ -130,41 +153,53 @@ def package(tree, dev):
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     run("codesign", "--force", "--sign", "-", bundle)
     smoke(bundle, exe)
-    return dict(tree=tree, path=str(bundle.relative_to(root)))
+    return dict(tree=tree, source=str(repo), path=str(bundle.relative_to(root)))
 
-def preview():
+def preview(setup=False):
     print("Excluded unstaged and untracked files:", flush=True)
     run("git", "diff", "--name-only")
     run("git", "ls-files", "--others", "--exclude-standard")
     run("git", "diff", "--cached", "--check")
     state["dev"] = package(git("write-tree"), True)
+    if setup:
+        launchers()
+        bind()
+        state["source"] = str(repo)
     save()
     print(app(state["dev"]))
 
 def main():
     if cmd == "status":
-        print(repo, root, (here / "upstream").read_text().strip(), (here / "base").read_text().strip(), flush=True)
+        print("Patchable:", git("remote","get-url","origin") if private else repo)
+        print("Upstream:", (repo/"patchable/base").read_text().strip())
+        print("Storage:", root, flush=True)
         run("git", "status", "-sb")
+        if private:
+            print("Personal:", repo, "Patchable base:", BASE.read_text().strip())
+        elif (repo.with_name("zed-personal")/BASE).is_file():
+            run("git", "-C", repo.with_name("zed-personal"), "status", "-sb")
+            print("Personal:", repo.with_name("zed-personal"), "Patchable base:",
+                  (repo.with_name("zed-personal")/BASE).read_text().strip())
         print(json.dumps(state, indent=2))
+    elif cmd in ("update", "sync", "continue", "abort", "accept", "review", "notice"):
+        from replay import replay
+        replay(cmd, args, preview)
+    elif not private:
+        sys.exit("Run setup here first. Use zed-patchable in Personal for daily commands.")
     elif cmd == "setup":
+        protect()
         for tool in ("git", "cargo", "cmake", "rsync", "codesign"):
             if not shutil.which(tool):
                 sys.exit("Missing " + tool)
         run("xcrun", "metal", "--version")
-        if not git("branch", "--show-current"):
-            sys.exit("Switch to a named branch first")
-        if not git("branch", "--list", "personal"):
-            run("git", "switch", "-c", "personal")
-            run("git", "update-ref", "refs/patchable/shared", "HEAD")
-        elif git("branch", "--show-current") != "personal":
-            sys.exit("Existing personal branch: git switch personal")
-        preview()
-        launchers()
+        preview(setup=True)
+    elif state.get("source") != str(repo):
+        sys.exit("Run setup from this Personal checkout first")
     elif cmd == "dev":
         preview()
     elif cmd == "install":
         tree = git("rev-parse", "HEAD^{tree}")
-        if args != ["--approved"] or state.get("dev", {}).get("tree") != tree or git("write-tree") != tree:
+        if args != ["--approved"] or state.get("dev", {}).get("source") != str(repo) or state["dev"]["tree"] != tree or git("write-tree") != tree:
             sys.exit("Test Dev, commit that tree and obtain approval before install --approved")
         stable = package(tree, False)
         state.update(previous=state.get("stable"), stable=stable)
@@ -175,12 +210,8 @@ def main():
         save()
     elif cmd == "open" and args and state.get(args[0]):
         run("open", app(state[args[0]]))
-    elif cmd in ("update", "sync", "continue", "abort", "accept", "review", "notice"):
-        sys.dont_write_bytecode = True
-        from replay import replay
-        replay(cmd, args, preview)
     else:
-        sys.exit("Use status, setup, dev, open dev|stable, install --approved, rollback, update REF or sync REF")
+        sys.exit("Use status, setup, dev, open dev|stable, install --approved, rollback, update REF or sync")
 
 try:
     main()
