@@ -27,7 +27,13 @@ zed-patchable open stable
 
 Setup creates or reuses an independent sibling on my-zed from the committed public tip. It records patchable/personal-base privately, verifies Dev, and binds ~/.local/bin/zed-patchable and both Finder apps in ~/Applications to Personal. Each launcher's Contents/MacOS/Launcher accepts --source and --resolve. Stable requires an approved installation. Existing sessions keep their own snapshots.
 
-By default Personal fetches from the local distribution checkout. Keep its default branch selected and update that checkout before syncing. For direct hosted updates, verify the distribution URL and use `git remote set-url origin "$PUBLIC_URL"` in Personal, then run setup from Personal. Public pushes are disabled there. With no personal remote, keep commits local.
+Personal uses the distribution’s origin when configured, otherwise it fetches from the local distribution checkout. Keep its default branch selected. For direct hosted updates, verify the distribution URL and use `git remote set-url origin "$PUBLIC_URL"` in Personal, then run setup from Personal. Public pushes are disabled there. With no personal remote, keep commits local.
+
+## Repository storage
+
+Keep complete upstream ancestry in both canonical repositories. Local bare repositories work as remotes without hosting. Keep working clones shallow using the clone commands here. Use file:// URLs for local sources so Git honors depth. Sync deepens the recorded series in batches if needed.
+
+Before sending a rebased series from a shallow clone, fetch the exact new upstream base into the full distribution repository and the new distribution base into the full private repository. Preserve prior tips and verify ancestry and connectivity. Never enable shallow updates on the receiving repositories. Publishing a rewritten branch remains a separate coordinated operation.
 
 ## Second machine
 

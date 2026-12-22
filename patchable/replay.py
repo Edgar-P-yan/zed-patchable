@@ -47,13 +47,21 @@ def replay(cmd, args, preview):
         if read("rev-parse", "--is-shallow-repository") == "true" and not ancestor(old, tip):
             owner = "origin" if direct else "personal"
             require(owner in remotes, "Missing history from "+owner)
-            run("fetch", "--unshallow", owner)
+            # Fetch from the shallow boundary, which may be behind unpublished local commits.
+            shallow = Path(read("rev-parse","--git-path","shallow"))
+            while shallow.exists() and not ancestor(old, tip):
+                boundaries = set(shallow.read_text().splitlines())
+                edge = read("rev-list","--first-parent",tip).splitlines()[-1]
+                require(edge in boundaries, "Recorded base is outside this branch")
+                run("fetch","--no-tags","--depth=33",owner,edge)
+                require(not shallow.exists() or edge not in shallow.read_text().splitlines(),
+                        "Cannot deepen this branch from "+owner)
         require(ancestor(old, tip), "Uncertain patch boundary")
         require(not read("rev-list", "--merges", old+"..HEAD"), "Inspect merges manually before replay")
         run("log", "--oneline", old+"..HEAD")
+        depth = ["--depth=1"] if read("rev-parse","--is-shallow-repository") == "true" else []
         if direct:
             remote = Path("patchable/upstream").read_text().strip()
-            depth = ["--depth=1"] if read("rev-parse","--is-shallow-repository") == "true" else []
             run("fetch","--no-tags",*depth,remote,args[0])
         elif args:
             local = Path.cwd().with_name("zed-patchable")
@@ -62,11 +70,11 @@ def replay(cmd, args, preview):
                     and not read("-C",str(local),"branch","--show-current").startswith("candidate-"),
                     "Use a clean accepted distribution")
             require(read("-C",str(local),"rev-parse","HEAD")==args[0], "Specify the full local distribution HEAD")
-            run("fetch","--no-tags",local.as_uri(),args[0])
+            run("fetch","--no-tags",*depth,local.as_uri(),args[0])
         else:
             head = read("ls-remote","--symref","origin","HEAD").splitlines()[0].split()
             require(head[0]=="ref:" and not head[1].startswith("refs/heads/candidate-"), "Check distribution HEAD")
-            run("fetch","--no-tags","origin",head[1])
+            run("fetch","--no-tags",*depth,"origin",head[1])
         new = read("rev-parse", "FETCH_HEAD^{commit}")
         if not direct:
             require(read("show", new+":patchable/upstream")==Path("patchable/upstream").read_text().strip()
@@ -149,7 +157,7 @@ def replay(cmd, args, preview):
         run("diff","--stat",new,"HEAD")
         with tempfile.TemporaryDirectory() as sandbox:
             root = Path(sandbox)
-            run("clone","--no-local","--single-branch",Path.cwd().as_uri(),str(root/"zed-patchable"))
+            run("clone","--no-local","--single-branch","--depth=1",Path.cwd().as_uri(),str(root/"zed-patchable"))
             subprocess.run([root/"zed-patchable/patchable/zed","setup"],check=True,
                            env=dict(os.environ,ZED_PATCHABLE_HOME=str(root/"sandbox")))
     else:

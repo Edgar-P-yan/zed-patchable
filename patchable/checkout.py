@@ -30,16 +30,20 @@ def protect():
         sys.exit("Add the distribution with git remote add origin PUBLIC_URL, then rerun setup")
 
 def bootstrap(public, target):
+    distribution = public.as_uri()
+    if "origin" in git("remote").splitlines():
+        distribution = git("remote","get-url","origin")
     if not target.exists():
         if not git("branch", "--show-current"):
             sys.exit("Select the public distribution branch first")
         tip = git("rev-parse", "HEAD")
-        # A local clone includes the available ancestry even when the source is shallow.
-        git("clone", "--no-local", "--single-branch", public.as_uri(), str(target))
+        git("clone", "--no-local", "--single-branch", "--depth=1", public.as_uri(), str(target))
         if git("rev-parse", "HEAD", cwd=target) != tip:
             sys.exit("Distribution changed during setup")
         git("switch", "-c", "my-zed", cwd=target)
         os.chdir(target)
+        if distribution != public.as_uri():
+            git("remote","set-url","origin",distribution)
         protect()
         BASE.write_text(tip+"\n")
         git("add", str(BASE))
@@ -47,7 +51,7 @@ def bootstrap(public, target):
     else:
         if not (target/".git").is_dir() or not (target/BASE).is_file():
             sys.exit(f"Unrecognized Personal checkout at {target}. Inspect it before setup.")
-        if git("remote","get-url","origin",cwd=target) != public.as_uri():
+        if git("remote","get-url","origin",cwd=target) not in (public.as_uri(), distribution):
             sys.exit("Different distribution. Run setup in the existing Personal checkout.")
     os.chdir(target)
     os.execv(sys.executable, [sys.executable, "patchable/zed", "setup"])
